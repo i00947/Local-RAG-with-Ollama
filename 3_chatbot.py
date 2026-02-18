@@ -1,5 +1,6 @@
 # import basics
 import os
+from typing import Any
 from dotenv import load_dotenv
 
 # import streamlit
@@ -59,6 +60,7 @@ The chat history is as follows:
 
 Please provide a concise and informative response based on the retrieved information.
 If you don't know the answer, say "I don't know" (and don't provide a source).
+For simple greetings or chitchat, respond directly without calling the 'retrieve' tool.
                                       
 You can use the scratchpad to store any intermediate results or notes.
 The scratchpad is as follows:
@@ -75,9 +77,19 @@ Source: source_url
 
 # creating the retriever tool
 @tool
-def retrieve(query: str):
+def retrieve(query: Any):
     """Retrieve information related to a query."""
-    retrieved_docs = vector_store.similarity_search(query, k=2)
+    normalized_query = query if isinstance(query, str) else ""
+    if isinstance(query, dict):
+        for key in ("query", "input", "text", "content"):
+            if isinstance(query.get(key), str):
+                normalized_query = query[key]
+                break
+
+    if not normalized_query.strip():
+        return "No valid retrieval query was provided."
+
+    retrieved_docs = vector_store.similarity_search(normalized_query, k=2)
 
     serialized = ""
 
@@ -116,6 +128,11 @@ for message in st.session_state.messages:
 # create the bar where we can type messages
 user_question = st.chat_input("How are you?")
 
+# simple fallback for chitchat without agent/tool calls
+def is_smalltalk(text: str) -> bool:
+    normalized = text.strip().lower()
+    return normalized in {"hi", "hello", "hey", "hola", "yo", "good morning", "good afternoon", "good evening"}
+
 
 # did the user submit a prompt?
 if user_question:
@@ -127,10 +144,15 @@ if user_question:
         st.session_state.messages.append(HumanMessage(user_question))
 
 
-    # invoking the agent
-    result = agent_executor.invoke({"input": user_question, "chat_history":st.session_state.messages})
-
-    ai_message = result["output"]
+    if is_smalltalk(user_question):
+        ai_message = "Hello! How can I help you today?"
+    else:
+        # invoking the agent
+        try:
+            result = agent_executor.invoke({"input": user_question, "chat_history": st.session_state.messages})
+            ai_message = result["output"]
+        except Exception as e:
+            ai_message = f"Sorry, I hit an error while processing that request: {e}"
 
     # adding the response from the llm to the screen (and chat)
     with st.chat_message("assistant"):
